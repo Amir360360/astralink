@@ -1,0 +1,295 @@
+# ==============================================================================
+# AstraSocial — full stack, one command:  docker compose up --build
+# ------------------------------------------------------------------------------
+# Service order is enforced with health checks rather than `depends_on` alone, because
+# "the container started" and "PostgreSQL is accepting connections" are different events
+# and only the second one matters.
+#
+# The `migrate` service runs migrations and seeds, then exits. Everything that needs the
+# schema waits for it to complete successfully — which removes the classic race where the
+# API boots first and crashes on a missing table.
+# ==============================================================================
+
+name: astrasocial
+
+x-backend-env: &backend-env
+  ENVIRONMENT: ${ENVIRONMENT:-development}
+  DEBUG: ${DEBUG:-true}
+  SECRET_KEY: ${SECRET_KEY:-change-me-in-production}
+  DATABASE_URL: postgresql+asyncpg://astra:${POSTGRES_PASSWORD:-astra}@db:5432/astrasocial
+  REDIS_URL: redis://redis:6379/0
+  CELERY_BROKER_URL: redis://redis:6379/2
+  CELERY_RESULT_BACKEND: redis://redis:6379/3
+  S3_ENDPOINT_URL: http://minio:9000
+  S3_PUBLIC_URL: ${S3_PUBLIC_URL:-http://localhost:9000}
+  S3_ACCESS_KEY: ${MINIO_ROOT_USER:-astraadmin}
+  S3_SECRET_KEY: ${MINIO_ROOT_PASSWORD:-astraadmin-secret}
+  S3_BUCKET: astrasocial
+  MEILI_URL: http://meilisearch:7700
+  MEILI_MASTER_KEY: ${MEILI_MASTER_KEY:-change-me-in-production}
+  PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-http://localhost:8000}
+  FRONTEND_BASE_URL: ${FRONTEND_BASE_URL:-http://localhost:3000}
+  CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3000,http://localhost:8080,http://localhost}
+  LOG_JSON: ${LOG_JSON:-true}
+  LOG_LEVEL: ${LOG_LEVEL:-INFO}
+
+x-restart: &restart
+  restart: unless-stopped
+
+services:
+  # ---------------------------------------------------------------- data
+  db:
+    image: postgres:16-alpine
+    <<: *restart
+    environment:
+      POSTGRES_USER: astra
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-astra}
+      POSTGRES_DB: astrasocial
+      # C collation makes text comparison meaningfully faster and we never rely on
+      # locale-aware ordering — sorting is done in the application.
+      POSTGRES_INITDB_ARGS: "--data-checksums --encoding=UTF8 --lc-collate=C --lc-ctype=C"
+    command:
+      - postgres
+      - -c
+      - max_connections=200
+      - -c
+      - shared_buffers=256MB
+      - -c
+      - effective_cache_size=768MB
+      - -c
+      - work_mem=8MB
+      - -c
+      # SSDs have no meaningful seek cost, so the planner's default 4.0 makes it avoid
+      # index scans it should be choosing.
+      - random_page_cost=1.1
+      - -c
+      - jit=off
+      - -c
+      # Anything slower than 200ms is worth a look in the log.
+      - log_min_duration_statement=200
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U astra -d astrasocial"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 15s
+
+  redis:
+    image: redis:7-alpine
+    <<: *restart
+    command:
+      - redis-server
+      - --appendonly
+      - "yes"
+      - --maxmemory
+      - 512mb
+      # Evict the least-recently-used *volatile* key. `allkeys-lru` would be wrong: it
+      # would happily evict the Celery queue, silently losing background jobs.
+      - --maxmemory-policy
+      - volatile-lru
+    volumes:
+      - redisdata:/data
+    ports:
+      - "${REDIS_PORT:-6379}:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  minio:
+    image: minio/minio:latest
+    <<: *restart
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-astraadmin}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-astraadmin-secret}
+    volumes:
+      - miniodata:/data
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 8s
+      timeout: 5s
+      retries: 12
+
+  # One-shot: create the bucket and make the media prefixes readable. Signed URLs still
+  # gate anything private; avatars and channel photos are public so a CDN can cache them.
+  minio-init:
+    image: minio/mc:latest
+    depends_on:
+      minio:
+        condition: service_healthy
+    entrypoint: >
+      /bin/sh -c "
+      mc alias set local http://minio:9000 ${MINIO_ROOT_USER:-astraadmin} ${MINIO_ROOT_PASSWORD:-astraadmin-secret} &&
+      mc mb --ignore-existing local/astrasocial &&
+      mc anonymous set download local/astrasocial/images &&
+      mc anonymous set download local/astrasocial/videos &&
+      echo 'minio ready'
+      "
+
+  meilisearch:
+    image: getmeili/meilisearch:v1.11
+    <<: *restart
+    environment:
+      MEILI_MASTER_KEY: ${MEILI_MASTER_KEY:-change-me-in-production}
+      MEILI_ENV: ${MEILI_ENV:-development}
+      MEILI_NO_ANALYTICS: "true"
+    volumes:
+      - meilidata:/meili_data
+    ports:
+      - "7700:7700"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:7700/health"]
+      interval: 8s
+      timeout: 5s
+      retries: 12
+
+  # ---------------------------------------------------------------- migration
+  migrate:
+    build:
+      context: ./backend
+    environment: *backend-env
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    # Migrate, then seed. Seeding is idempotent — it detects existing users and skips.
+    command: >
+      sh -c "
+      alembic upgrade head &&
+      python -m app.db.seed
+      "
+    restart: "no"
+
+  # ---------------------------------------------------------------- application
+  api:
+    build:
+      context: ./backend
+    <<: *restart
+    environment: *backend-env
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    ports:
+      - "${API_PORT:-8000}:8000"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8000/healthz"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+
+  # Separate worker pool for media: FFmpeg is CPU-bound and can hold a process for
+  # minutes, so mixing it with notification delivery would delay every push.
+  worker-media:
+    build:
+      context: ./backend
+    <<: *restart
+    environment: *backend-env
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    command:
+      - celery
+      - -A
+      - app.workers.celery_app.celery_app
+      - worker
+      - --queues=media
+      - --concurrency=2
+      - --loglevel=info
+      - --max-tasks-per-child=50
+
+  worker:
+    build:
+      context: ./backend
+    <<: *restart
+    environment: *backend-env
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    command:
+      - celery
+      - -A
+      - app.workers.celery_app.celery_app
+      - worker
+      - --queues=default,fanout
+      - --concurrency=4
+      - --loglevel=info
+
+  # Exactly one beat process. Two would double-fire every scheduled task.
+  beat:
+    build:
+      context: ./backend
+    <<: *restart
+    environment: *backend-env
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    command:
+      - celery
+      - -A
+      - app.workers.celery_app.celery_app
+      - beat
+      - --loglevel=info
+
+  frontend:
+    build:
+      context: ./frontend
+      args:
+        NEXT_PUBLIC_API_BASE: ${NEXT_PUBLIC_API_BASE:-http://localhost:8000/api/v1}
+    <<: *restart
+    depends_on:
+      api:
+        condition: service_started
+    ports:
+      - "${FRONTEND_PORT:-3000}:3000"
+
+  legacy-ui:
+    build:
+      context: ./legacy_ui
+    <<: *restart
+    environment:
+      ASTRA_API_BASE: http://api:8000/api/v1
+    depends_on:
+      api:
+        condition: service_started
+    ports:
+      - "${LEGACY_PORT:-8080}:8080"
+
+  # ---------------------------------------------------------------- edge
+  nginx:
+    image: nginx:1.27-alpine
+    <<: *restart
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+    ports:
+      - "${HTTP_PORT:-80}:80"
+    depends_on:
+      api:
+        condition: service_started
+      frontend:
+        condition: service_started
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost/nginx-health"]
+      interval: 20s
+      timeout: 5s
+      retries: 3
+
+volumes:
+  pgdata:
+  redisdata:
+  miniodata:
+  meilidata:

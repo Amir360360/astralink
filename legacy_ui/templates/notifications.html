@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% block title %}Notifications · AstraSocial{% endblock %}
+{% block header %}<header class="bar"><h1>{{ 'اعلان‌ها' if rtl else 'Notifications' }}</h1></header>{% endblock %}
+{% block content %}
+{% if not items %}
+<div class="empty"><p>{{ 'چیز تازه‌ای نیست' if rtl else 'Nothing new' }}</p></div>
+{% else %}
+<ul style="list-style:none;margin:0;padding:0">
+  {% for item in items %}
+  <li class="row" style="background:{{ 'transparent' if item.read else 'color-mix(in srgb,var(--accent) 8%,transparent)' }}">
+    {% if item.actors %}
+    <img class="avatar" src="{{ item.actors[0].avatar_url or '' }}" alt="" width="40" height="40">
+    {% endif %}
+    <span style="flex:1;min-width:0;font-size:15px">
+      <strong>{{ item.actors[0].username if item.actors else '' }}{% if item.actor_count > 1 %} +{{ item.actor_count - 1 }}{% endif %}</strong>
+      <span class="muted">{{ item.body }}</span>
+    </span>
+    {% if item.target_preview and item.target_preview.thumbnail_url %}
+    <img src="{{ item.target_preview.thumbnail_url }}" alt="" width="44" height="44"
+         style="width:44px;height:44px;border-radius:6px;object-fit:cover" loading="lazy">
+    {% endif %}
+  </li>
+  {% endfor %}
+</ul>
+{% endif %}
+{% endblock %}

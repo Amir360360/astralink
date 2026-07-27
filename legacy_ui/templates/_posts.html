@@ -1,0 +1,54 @@
+{# Rendered both on first load and by the HTMX infinite-scroll endpoint. #}
+{% for post in posts %}
+<article class="card" aria-labelledby="post-{{ post.id }}-author">
+  <div class="row" style="border:0">
+    <img class="avatar" src="{{ post.author.avatar_url or '' }}" alt="" width="40" height="40">
+    <div style="flex:1;min-width:0">
+      <a id="post-{{ post.id }}-author" href="/u/{{ post.author.username }}"
+         style="font-weight:600;font-size:15px;color:var(--label)">{{ post.author.username }}</a>
+      {% if post.location and post.location.name %}
+      <div class="muted">{{ post.location.name }}</div>
+      {% endif %}
+    </div>
+  </div>
+
+  {% if post.media %}
+  {% set media = post.media[0].media %}
+  <img src="{{ media.poster_url or media.url or '' }}"
+       alt="{{ post.media[0].alt_text or media.alt_text or 'Post image' }}"
+       {# Reserving the aspect ratio prevents the layout shifting when the image lands. #}
+       width="{{ media.width or 1080 }}" height="{{ media.height or 1350 }}"
+       style="width:100%;height:auto;display:block;background:{{ media.average_color or 'var(--fill)' }}"
+       loading="lazy" decoding="async">
+  {% endif %}
+
+  <div style="padding:8px 16px 14px">
+    <div style="display:flex;align-items:center;gap:4px">
+      {% include "_like_button.html" with context %}
+      <a href="/p/{{ post.id }}" class="plain" style="padding:8px">{{ 'نظرها' if rtl else 'Comments' }} {{ post.counters.comments }}</a>
+    </div>
+    {% if post.caption %}
+    <p style="margin:6px 0 0;font-size:15px">
+      <strong>{{ post.author.username }}</strong> {{ post.caption }}
+    </p>
+    {% endif %}
+    <time class="muted" datetime="{{ post.created_at }}">{{ post.created_at[:16].replace('T', ' ') }}</time>
+  </div>
+</article>
+{% endfor %}
+
+{% if next_cursor %}
+{# HTMX infinite scroll: this div fetches the next page when it scrolls into view and
+   replaces itself with the result. No hand-written JavaScript anywhere. #}
+<div hx-get="/feed/page?cursor={{ next_cursor }}"
+     hx-trigger="revealed"
+     hx-swap="outerHTML"
+     style="padding:24px;text-align:center" class="muted">
+  <span class="htmx-indicator">{{ 'در حال بارگذاری…' if rtl else 'Loading…' }}</span>
+</div>
+{% elif not posts %}
+<div class="empty">
+  <p style="font-size:20px;font-weight:600;color:var(--label)">{{ 'فید شما خالی است' if rtl else 'Your feed is quiet' }}</p>
+  <p>{{ 'چند حساب را دنبال کنید.' if rtl else 'Follow a few accounts and their posts will appear here.' }}</p>
+</div>
+{% endif %}

@@ -1,0 +1,42 @@
+/* App-level styles. Design tokens live in src/styles/tokens.css and are imported first. */
+@tailwind components;
+@tailwind utilities;
+
+/* Line clamping is used in enough places (captions, previews, replies) to earn a
+   utility rather than repeated inline styles. */
+.line-clamp-1,
+.line-clamp-2,
+.line-clamp-3 {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.line-clamp-1 { -webkit-line-clamp: 1; }
+.line-clamp-2 { -webkit-line-clamp: 2; }
+.line-clamp-3 { -webkit-line-clamp: 3; }
+
+/* The reels scroller: one full viewport per item, snapped. `dvh` rather than `vh` so
+   the mobile URL bar collapsing does not leave a gap. */
+.reel-scroller {
+  height: 100dvh;
+  overflow-y: auto;
+  scroll-snap-type: y mandatory;
+  overscroll-behavior-y: contain;
+}
+.reel-item {
+  height: 100dvh;
+  scroll-snap-align: start;
+  scroll-snap-stop: always; /* never fly past a reel on a hard flick */
+}
+
+/* Explore grid: mostly square cells with an occasional tall feature cell, which is
+   what stops a grid of thumbnails looking like a spreadsheet. */
+.explore-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 2px;
+}
+.explore-grid > .feature {
+  grid-row: span 2;
+  grid-column: span 1;
+}

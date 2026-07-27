@@ -1,0 +1,40 @@
+{% extends "base.html" %}
+{% block title %}{{ user.username }} · AstraSocial{% endblock %}
+{% block header %}<header class="bar"><h1>{{ user.username }}</h1></header>{% endblock %}
+{% block content %}
+<div style="padding:16px;display:flex;flex-direction:column;gap:14px">
+  <div style="display:flex;align-items:center;gap:20px">
+    <img class="avatar" style="width:80px;height:80px" src="{{ user.avatar_url or '' }}" alt="" width="80" height="80">
+    <dl style="flex:1;display:flex;justify-content:space-around;text-align:center;margin:0">
+      <div><dt class="muted">{{ 'پست' if rtl else 'Posts' }}</dt><dd style="margin:0;font-weight:600">{{ user.post_count }}</dd></div>
+      <div><dt class="muted">{{ 'دنبال‌کننده' if rtl else 'Followers' }}</dt><dd style="margin:0;font-weight:600">{{ user.follower_count }}</dd></div>
+      <div><dt class="muted">{{ 'دنبال‌شده' if rtl else 'Following' }}</dt><dd style="margin:0;font-weight:600">{{ user.following_count }}</dd></div>
+    </dl>
+  </div>
+  <div>
+    <strong>{{ user.display_name }}</strong>
+    {% if user.is_verified %}<span aria-label="Verified" style="color:var(--accent)">✓</span>{% endif %}
+    {% if user.bio %}<p style="margin:4px 0 0;font-size:15px">{{ user.bio }}</p>{% endif %}
+  </div>
+</div>
+
+{% if not user.viewer.can_view_content %}
+<div class="empty">
+  <p style="font-weight:600;color:var(--label)">{{ 'این حساب خصوصی است' if rtl else 'This account is private' }}</p>
+  <p>{{ 'برای دیدن پست‌ها دنبال کنید.' if rtl else 'Follow to see their posts.' }}</p>
+</div>
+{% elif posts %}
+<div class="grid">
+  {% for post in posts %}
+  {% set media = post.media[0].media if post.media else none %}
+  <a href="/p/{{ post.id }}">
+    <img src="{{ (media.poster_url or media.url) if media else '' }}"
+         alt="{{ post.caption[:60] or 'Post' }}" loading="lazy" decoding="async"
+         style="background:{{ media.average_color if media else 'var(--fill)' }}">
+  </a>
+  {% endfor %}
+</div>
+{% else %}
+<div class="empty"><p>{{ 'هنوز پستی نیست' if rtl else 'No posts yet' }}</p></div>
+{% endif %}
+{% endblock %}

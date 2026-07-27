@@ -1,0 +1,44 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+*.egg-info/
+dist/
+build/
+
+# Node
+node_modules/
+.next/
+out/
+.turbo/
+*.tsbuildinfo
+
+# Environment — never commit real secrets. .env.example is the template.
+.env
+.env.local
+.env.*.local
+
+# Local data
+*.sqlite3
+*.db
+/tmp/
+uploads/
+media/
+
+# Editors
+.vscode/
+.idea/
+.DS_Store
+
+# Load-test output
+scripts/results/
+
+# Agent tooling installed at runtime, not part of the project
+.claude/
+skills-lock.json

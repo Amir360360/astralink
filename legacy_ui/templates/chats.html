@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% block title %}Chats · AstraSocial{% endblock %}
+{% block header %}<header class="bar"><h1>{{ 'گفتگوها' if rtl else 'Chats' }}</h1></header>{% endblock %}
+{% block content %}
+{% if not chats %}
+<div class="empty"><p>{{ 'هنوز پیامی نیست' if rtl else 'No conversations yet' }}</p></div>
+{% else %}
+<ul style="list-style:none;margin:0;padding:0">
+  {% for chat in chats %}
+  {% set title = chat.peer.display_name if chat.kind == 'direct' and chat.peer else chat.title %}
+  <li>
+    <a href="/chats/{{ chat.id }}" class="row" style="color:var(--label)">
+      <img class="avatar" style="width:52px;height:52px"
+           src="{{ chat.photo_url or (chat.peer.avatar_url if chat.peer else '') or '' }}" alt="" width="52" height="52">
+      <span style="flex:1;min-width:0">
+        <span style="display:block;font-weight:600;font-size:16px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">{{ title }}</span>
+        <span class="muted" style="display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">
+          {% if chat.draft_text %}<em>{{ 'پیش‌نویس' if rtl else 'Draft' }}:</em> {{ chat.draft_text }}
+          {% elif chat.last_message %}{{ chat.last_message.preview }}{% endif %}
+        </span>
+      </span>
+      {% if chat.unread_count %}
+      <span style="background:var(--green);color:#fff;border-radius:999px;padding:1px 7px;font-size:12px;font-weight:600">{{ chat.unread_count }}</span>
+      {% endif %}
+    </a>
+  </li>
+  {% endfor %}
+</ul>
+{% endif %}
+{% endblock %}

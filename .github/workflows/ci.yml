@@ -1,0 +1,285 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+# A new push supersedes an in-flight run on the same branch. Without this, a busy branch
+# queues runs that are obsolete before they start.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  PYTHON_VERSION: "3.12"
+  NODE_VERSION: "22"
+
+jobs:
+  backend-lint:
+    name: Backend · lint & types
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: backend/pyproject.toml
+
+      - name: Install
+        working-directory: backend
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[dev]"
+
+      - name: ruff
+        working-directory: backend
+        run: ruff check app tests scripts --output-format=github
+
+      - name: black
+        working-directory: backend
+        run: black --check --diff app tests scripts
+
+      - name: mypy
+        working-directory: backend
+        # A hard gate. `mypy app` is currently clean, and it earned that status: it is what
+        # found the two-factor login handler reaching for a helper that lives in a different
+        # module (see tests/test_auth.py::test_login_with_totp_returns_a_challenge_then_completes).
+        run: mypy app
+
+  backend-test:
+    name: Backend · tests
+    runs-on: ubuntu-latest
+
+    # Real PostgreSQL and Redis. Roughly a third of the interesting behaviour here lives in
+    # partial indexes, ON CONFLICT upserts and generated tsvector columns — none of which
+    # SQLite reproduces, so a SQLite suite would pass while production broke.
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: astra
+          POSTGRES_PASSWORD: astra
+          POSTGRES_DB: astrasocial_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U astra"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+
+      redis:
+        image: redis:7-alpine
+        ports: ["6379:6379"]
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s --health-timeout 3s --health-retries 10
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: backend/pyproject.toml
+
+      - name: System dependencies
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg
+
+      - name: Install
+        working-directory: backend
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[dev]"
+
+      - name: Prepare the test database
+        env:
+          PGPASSWORD: astra
+        run: psql -h localhost -U astra -d astrasocial_test -c "CREATE EXTENSION IF NOT EXISTS pg_trgm;"
+
+      - name: Verify migrations apply and roll back
+        # A migration that cannot be reversed is a migration you cannot deploy with
+        # confidence, so both directions are exercised.
+        working-directory: backend
+        env:
+          DATABASE_URL: postgresql+asyncpg://astra:astra@localhost:5432/astrasocial_test
+          SECRET_KEY: ci-secret-key-not-used-anywhere-real
+        run: |
+          PYTHONPATH=. alembic upgrade head
+          PYTHONPATH=. alembic downgrade base
+          PYTHONPATH=. alembic upgrade head
+
+      - name: pytest
+        working-directory: backend
+        env:
+          TEST_DATABASE_URL: postgresql+asyncpg://astra:astra@localhost:5432/astrasocial_test
+          REDIS_URL: redis://localhost:6379/0
+          SECRET_KEY: ci-secret-key-not-used-anywhere-real
+          SEARCH_ENABLED: "false"
+        run: PYTHONPATH=. pytest --cov=app --cov-report=xml --cov-report=term-missing
+
+      - name: Seed, then prove the hot endpoints are N+1-free
+        working-directory: backend
+        env:
+          DATABASE_URL: postgresql+asyncpg://astra:astra@localhost:5432/astrasocial_test
+          REDIS_URL: redis://localhost:6379/0
+          SECRET_KEY: ci-secret-key-not-used-anywhere-real
+          SEARCH_ENABLED: "false"
+        run: |
+          PYTHONPATH=. python -m app.db.seed
+          PYTHONPATH=. python scripts/query_count.py
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: coverage
+          path: backend/coverage.xml
+
+  frontend:
+    name: Frontend · lint, types, build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: frontend/package.json
+
+      - name: Install
+        working-directory: frontend
+        run: npm install --no-audit --no-fund
+
+      - name: eslint
+        working-directory: frontend
+        run: npm run lint
+
+      - name: tsc
+        working-directory: frontend
+        run: npm run typecheck
+
+      - name: build
+        working-directory: frontend
+        env:
+          NEXT_PUBLIC_API_BASE: http://localhost:8000/api/v1
+        run: npm run build
+
+      # Runs after the build because it reads the *compiled* CSS rather than
+      # re-implementing Tailwind's theme resolution. A design token declared in
+      # tokens.css but never mapped in tailwind.config.ts produces a class that
+      # type-checks, lints and builds cleanly while emitting no CSS at all.
+      - name: tailwind classes resolve
+        run: node scripts/check_tailwind_classes.mjs
+
+  accessibility:
+    name: Palette · WCAG 2.2 AA contrast
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      # Every foreground/background pair in the palette is checked. A contrast regression
+      # is a one-character change in a token file and is otherwise invisible in review.
+      - run: node scripts/contrast_check.mjs
+
+  docker:
+    name: Docker · build & scan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Build backend
+        uses: docker/build-push-action@v6
+        with:
+          context: ./backend
+          push: false
+          load: true
+          tags: astrasocial-backend:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Build frontend
+        uses: docker/build-push-action@v6
+        with:
+          context: ./frontend
+          push: false
+          load: true
+          tags: astrasocial-frontend:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Trivy — backend image
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          image-ref: astrasocial-backend:ci
+          format: table
+          # Only HIGH and CRITICAL fail the build. Failing on every MEDIUM in a base image
+          # teaches people to ignore the scanner, which defeats the point of having one.
+          severity: HIGH,CRITICAL
+          exit-code: "1"
+          ignore-unfixed: true
+
+      - name: Trivy — frontend image
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          image-ref: astrasocial-frontend:ci
+          format: table
+          severity: HIGH,CRITICAL
+          exit-code: "1"
+          ignore-unfixed: true
+
+      - name: Trivy — repository (secrets and misconfiguration)
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          scan-type: fs
+          scanners: secret,config
+          severity: HIGH,CRITICAL
+          exit-code: "1"
+
+  compose-smoke:
+    name: Compose · end-to-end smoke test
+    runs-on: ubuntu-latest
+    needs: [backend-test]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Bring the stack up
+        run: |
+          cp .env.example .env
+          docker compose up -d --build db redis minio minio-init migrate api
+
+      - name: Wait for readiness
+        run: |
+          for attempt in $(seq 1 60); do
+            if curl -fsS http://localhost:8000/healthz > /dev/null 2>&1; then
+              echo "API is up after ${attempt}s"; exit 0
+            fi
+            sleep 2
+          done
+          echo "API never became healthy"; docker compose logs api migrate; exit 1
+
+      - name: Register, log in, read the feed
+        # A genuine end-to-end path through the real stack. `docker compose up` succeeding
+        # only proves the containers started, not that the app works.
+        run: |
+          set -euo pipefail
+          curl -fsS -X POST http://localhost:8000/api/v1/auth/login \
+            -H 'Content-Type: application/json' \
+            -d '{"identifier":"nadia","password":"astra-demo-passphrase"}' \
+            -o /tmp/login.json
+          TOKEN=$(python3 -c "import json;print(json.load(open('/tmp/login.json'))['tokens']['access_token'])")
+          curl -fsS http://localhost:8000/api/v1/feed?limit=5 -H "Authorization: Bearer $TOKEN" | head -c 200
+          curl -fsS http://localhost:8000/api/v1/chats -H "Authorization: Bearer $TOKEN" > /dev/null
+          curl -fsS http://localhost:8000/openapi.json | python3 -c "import json,sys;print('OpenAPI paths:',len(json.load(sys.stdin)['paths']))"
+
+      - name: Logs on failure
+        if: failure()
+        run: docker compose logs --tail=120
+
+      - name: Tear down
+        if: always()
+        run: docker compose down -v

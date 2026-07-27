@@ -1,0 +1,12 @@
+{# Swapped in place by HTMX after a like, so only this button re-renders. #}
+{% set is_liked = liked if liked is defined else post.viewer.liked %}
+{% set count = like_count if like_count is defined else post.counters.likes %}
+{% set pid = post_id if post_id is defined else post.id %}
+<form hx-post="/posts/{{ pid }}/like" hx-swap="outerHTML" hx-target="this" style="display:inline">
+  <input type="hidden" name="liked" value="{{ 'true' if is_liked else 'false' }}">
+  <button type="submit" class="plain" aria-pressed="{{ 'true' if is_liked else 'false' }}"
+          aria-label="{{ 'برداشتن پسند' if is_liked else 'پسندیدن' }}"
+          style="color:{{ 'var(--red)' if is_liked else 'var(--label-2)' }}">
+    {{ '♥' if is_liked else '♡' }} {{ count }}
+  </button>
+</form>

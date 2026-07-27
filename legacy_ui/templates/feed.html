@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+{% block title %}Home · AstraSocial{% endblock %}
+{% block header %}
+<header class="bar">
+  <h1>{{ 'خانه' if rtl else 'Home' }}</h1>
+  <form method="post" action="/locale"><button type="submit" name="locale" value="{{ 'en' if rtl else 'fa' }}" class="plain">{{ 'EN' if rtl else 'فا' }}</button></form>
+  <form method="post" action="/logout"><button type="submit" class="plain">{{ 'خروج' if rtl else 'Sign out' }}</button></form>
+</header>
+{% endblock %}
+{% block content %}
+{% if stories %}
+<div class="stories" role="list" aria-label="{{ 'استوری‌ها' if rtl else 'Stories' }}">
+  {% for item in stories %}
+  <a href="/u/{{ item.author.username }}" role="listitem"
+     aria-label="{{ item.author.display_name }}, {{ item.unseen_count }} unseen">
+    {# The ring colour alone would fail WCAG 1.4.1, so unseen state is in the label too. #}
+    <span class="ring" data-seen="{{ 'true' if item.unseen_count == 0 else 'false' }}">
+      <img class="avatar ring" src="{{ item.author.avatar_url or '' }}" alt="" width="56" height="56">
+    </span>
+    <span style="display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">{{ item.author.username }}</span>
+  </a>
+  {% endfor %}
+</div>
+{% endif %}
+
+<div id="feed">
+  {% include "_posts.html" %}
+</div>
+{% endblock %}

@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+{% block title %}Two-factor · AstraSocial{% endblock %}
+{% block content %}
+<div style="max-width:360px;margin:0 auto;padding:64px 24px;display:flex;flex-direction:column;gap:20px">
+  <h1 style="text-align:center;font-size:22px;margin:0">Two-factor authentication</h1>
+  <p class="muted" style="text-align:center;margin:0">Enter the 6-digit code from your authenticator app.</p>
+  {% if error %}<p role="alert" style="color:var(--red);text-align:center;font-size:13px">{{ error }}</p>{% endif %}
+  <form method="post" action="/login/mfa" style="display:flex;flex-direction:column;gap:12px">
+    <input type="hidden" name="mfa_token" value="{{ mfa_token }}">
+    <label>
+      <span class="muted">Code</span>
+      {# one-time-code lets the OS offer the code from Messages or an authenticator #}
+      <input type="text" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="16" required
+             style="text-align:center;letter-spacing:.3em;font-family:ui-monospace,monospace">
+    </label>
+    <button type="submit" class="accent">Confirm</button>
+  </form>
+</div>
+{% endblock %}

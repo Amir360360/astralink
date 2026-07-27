@@ -1,0 +1,21 @@
+{% for message in messages %}
+{% set own = me and message.sender and message.sender.id == me.id %}
+{% if message.is_service %}
+<div style="text-align:center"><span class="muted" style="background:var(--fill);border-radius:999px;padding:2px 10px">{{ message.body }}</span></div>
+{% else %}
+<div class="bubble {{ 'own' if own else '' }}">
+  {% if not own and message.sender %}
+  <span class="muted" style="display:block;font-weight:600;color:var(--accent);font-size:12px">{{ message.sender.display_name }}</span>
+  {% endif %}
+  {% if message.state == 'deleted' %}
+  <em class="muted">{{ 'این پیام حذف شد' if rtl else 'This message was deleted' }}</em>
+  {% else %}
+  <span style="white-space:pre-wrap;word-break:break-word">{{ message.body }}</span>
+  {% endif %}
+  <time class="meta" datetime="{{ message.created_at }}">{{ message.created_at[11:16] }}{% if own %} {{ '✓✓' if message.read else '✓' }}{% endif %}</time>
+</div>
+{% endif %}
+{% endfor %}
+{% if not messages %}
+<p class="empty">{{ 'هنوز پیامی نیست' if rtl else 'No messages yet' }}</p>
+{% endif %}

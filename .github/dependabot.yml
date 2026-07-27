@@ -1,0 +1,96 @@
+# Automated dependency updates.
+#
+# ROADMAP §6 listed "nothing opens the upgrade PR" as a genuine gap: CI scans with Trivy and
+# `pip-audit` and fails the build on HIGH/CRITICAL, which tells you about a problem but does
+# not fix it. This closes that loop.
+#
+# The grouping is deliberate. Ungrouped updates produce one PR per package, which on a
+# repository with ~370 npm packages is a firehose nobody reviews — and an unreviewed
+# dependency PR is worse than none, because it trains people to merge without looking.
+# So patch and minor bumps are batched per ecosystem into a single weekly PR, while major
+# bumps arrive individually, because those are the ones that actually need a human to read
+# a changelog.
+#
+# Security updates ignore the schedule entirely: Dependabot opens those as soon as an
+# advisory lands, regardless of the `schedule` below.
+
+version: 2
+
+updates:
+  # ------------------------------------------------------------------ backend (pip)
+  - package-ecosystem: pip
+    directory: /backend
+    schedule:
+      interval: weekly
+      day: monday
+      time: "06:00"
+      timezone: Etc/UTC
+    open-pull-requests-limit: 5
+    labels: [dependencies, backend]
+    commit-message:
+      prefix: "deps(backend)"
+      include: scope
+    groups:
+      backend-patch-minor:
+        patterns: ["*"]
+        update-types: [minor, patch]
+    ignore:
+      # SQLAlchemy 2.x majors change ORM typing in ways that touch every model file.
+      # Worth doing, not worth doing automatically.
+      - dependency-name: sqlalchemy
+        update-types: [version-update:semver-major]
+
+  # ------------------------------------------------------------------ frontend (npm)
+  - package-ecosystem: npm
+    directory: /frontend
+    schedule:
+      interval: weekly
+      day: monday
+      time: "06:00"
+      timezone: Etc/UTC
+    open-pull-requests-limit: 5
+    labels: [dependencies, frontend]
+    commit-message:
+      prefix: "deps(frontend)"
+      include: scope
+    groups:
+      frontend-patch-minor:
+        patterns: ["*"]
+        update-types: [minor, patch]
+      # React and its types must move together or the build breaks on mismatched JSX types.
+      react:
+        patterns: ["react", "react-dom", "@types/react", "@types/react-dom"]
+    ignore:
+      # `next` majors move the App Router; `eslint` 10 means migrating to flat config.
+      # Both are listed in ROADMAP as deliberate, human-driven upgrades.
+      - dependency-name: next
+        update-types: [version-update:semver-major]
+      - dependency-name: eslint
+        update-types: [version-update:semver-major]
+
+  # ------------------------------------------------------------------ containers
+  - package-ecosystem: docker
+    directories:
+      - /backend
+      - /frontend
+      - /legacy_ui
+    schedule:
+      interval: weekly
+      day: monday
+    labels: [dependencies, docker]
+    commit-message:
+      prefix: "deps(docker)"
+
+  # ------------------------------------------------------------------ CI itself
+  # Pinned action versions rot silently, and a stale `actions/checkout` is how a workflow
+  # starts failing on a runner image change nobody made.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    labels: [dependencies, ci]
+    commit-message:
+      prefix: "deps(ci)"
+    groups:
+      actions:
+        patterns: ["*"]

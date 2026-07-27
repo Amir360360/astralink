@@ -1,0 +1,9 @@
+{% extends "base.html" %}
+{% block title %}Not found · AstraSocial{% endblock %}
+{% block content %}
+<div class="empty">
+  <p style="font-size:34px;font-weight:700;color:var(--label-2)">404</p>
+  <p style="font-size:20px;font-weight:600;color:var(--label)">{{ 'صفحه پیدا نشد' if rtl else 'Page not found' }}</p>
+  <p><a href="/">{{ 'رفتن به خانه' if rtl else 'Go home' }}</a></p>
+</div>
+{% endblock %}
