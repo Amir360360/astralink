@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1.7
 # The zero-build fallback UI. Tiny: Jinja2 templates and an httpx client, nothing else.
-FROM python:3.12-slim-bookworm
+FROM python:3.14-slim-bookworm
 
 ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
 
